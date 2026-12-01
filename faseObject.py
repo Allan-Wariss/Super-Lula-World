@@ -11,6 +11,7 @@ from inimigoObject import InimigoObject, retangulosEncostam
 from florObject import FlorObject
 from lulatronObject import LulatronObject
 from bolaDeFogoObject import BolaDeFogoObject
+from bossObject import BossObject, LivroConstituicaoObject
 
 PASTA_BASE = os.path.dirname(os.path.abspath(__file__))
 PASTA_TEXTURAS = os.path.join(PASTA_BASE, 'textures')
@@ -20,7 +21,9 @@ PASTA_SHADERS = os.path.join(PASTA_BASE, 'shaders')
 COR_BLOCO_MURO = (0x00, 0x4a, 0xad)     # azul  -> blocos de muro
 COR_BLOCO_INTERROGACAO = (97, 193, 41)  # verde -> blocos [?]
 COR_CHEGADA = (255, 237, 0)             # amarelo -> fim da fase
-COR_INIMIGO = (255, 0, 252)             # rosa -> onde nasce um inimigo
+COR_INIMIGO = (255, 0, 252)             # rosa -> onde nasce um minion
+COR_INIMIGO_NIKOLAS = (0, 229, 255)     # ciano -> onde nasce um inimigo Nikolas Ferreira
+COR_BOSS = (148, 0, 211)                # roxo -> onde nasce o Boss (Flávio Bolsonaro)
 COR_BLOCO_LULATRON = (255, 69, 0)       # laranja -> bloco [_] que solta o power-up do Lulatron
 
 # altura de toda fase em pixels do mundo (antes de multiplicar pela escala).
@@ -106,6 +109,8 @@ class FaseObject:
         azul = mascaraCor(r, g, b, COR_BLOCO_MURO)
         verde = mascaraCor(r, g, b, COR_BLOCO_INTERROGACAO)
         rosa = mascaraCor(r, g, b, COR_INIMIGO)
+        ciano = mascaraCor(r, g, b, COR_INIMIGO_NIKOLAS, tolerancia=32)
+        roxo = mascaraCor(r, g, b, COR_BOSS, tolerancia=32)
         amarelo = mascaraCor(r, g, b, COR_CHEGADA)
         # laranja é parecido com o vermelho (255, 40, 28): tolerância pequena para não confundir
         laranja = mascaraCor(r, g, b, COR_BLOCO_LULATRON, tolerancia=16)
@@ -123,14 +128,18 @@ class FaseObject:
                               'lulatron': regioes(laranja, areaMinima=10)}
         self.criarBlocos()
 
-        # ---- entidades: inimigos ----
-        # cada marca rosa é o lugar (e o tamanho) onde um inimigo nasce
+        # ---- entidades: inimigos e boss ----
+        # rosa = minion, ciano = Nikolas Ferreira, roxo = Boss Flávio Bolsonaro
         self.regioesInimigos = regioes(rosa)
+        self.regioesNikolas = regioes(ciano)
+        self.regioesBoss = regioes(roxo)
         self.criarInimigos()
+        self.criarBoss()
 
-        # ---- entidades: power-ups e bolas de fogo (surgem durante o jogo) ----
+        # ---- entidades: power-ups, bolas de fogo e livros giratórios do boss ----
         self.flores = []                # power-ups saindo dos blocos (flores e o Lulatron)
         self.bolasDeFogo = []
+        self.livrosBoss = []
         self.maxBolasDeFogo = 2         # no máximo 2 bolas de fogo na tela ao mesmo tempo
 
         # imagem da colisão para o modo debug (tecla C): semi-transparente por cima da arte
@@ -138,6 +147,8 @@ class FaseObject:
         debug[preto] = (0, 0, 0, 255)
         debug[vermelho] = (255, 0, 0, 255)
         debug[amarelo] = (255, 237, 0, 255)
+        debug[ciano] = (*COR_INIMIGO_NIKOLAS, 255)
+        debug[roxo] = (*COR_BOSS, 255)
         # os blocos não entram nesta imagem fixa: como podem quebrar, são desenhados um a um no debug
         self.imagemDebug = Image.fromarray(debug[::-1], 'RGBA')
         self.mostrarColisao = False
@@ -208,6 +219,9 @@ class FaseObject:
         FlorObject.carregarTextura()
         LulatronObject.carregarTextura()
         BolaDeFogoObject.carregarTexturas()
+        if self.boss is not None:
+            BossObject.carregarTexturas()
+            LivroConstituicaoObject.carregarTexturas()
         # quadradinhos semi-transparentes para mostrar a colisão dos blocos no modo debug
         self.texDebugBlocos = {
             'muro': Texture(Image.new('RGBA', (1, 1), (*COR_BLOCO_MURO, 160))).texId,
@@ -282,6 +296,9 @@ class FaseObject:
         return not self.mortal[topoMapa, xa:xb].any()
 
     def colideChegada(self, x0, y0, x1, y1):
+        # em fases com boss, só libera a bandeira de chegada depois que o boss for derrotado
+        if self.boss is not None and self.boss.vivo:
+            return False
         return self.areaColide(self.chegada, x0, y0, x1, y1)
 
     def drawBlocos(self, sprites, projecao):
@@ -299,14 +316,26 @@ class FaseObject:
             self.blocos += preencherComBlocos(tipo, retangulos)
 
     def criarInimigos(self):
-        self.inimigos = [InimigoObject(x, y, larg, alt) for x, y, larg, alt in self.regioesInimigos]
+        self.inimigos = (
+            [InimigoObject(x, y, larg, alt, tipo='minion') for x, y, larg, alt in self.regioesInimigos] +
+            [InimigoObject(x, y, larg, alt, tipo='nikolas') for x, y, larg, alt in self.regioesNikolas]
+        )
+
+    def criarBoss(self):
+        if self.regioesBoss:
+            x, y, larg, alt = self.regioesBoss[0]
+            self.boss = BossObject(x, y, larg, alt)
+        else:
+            self.boss = None
 
     def reiniciar(self):
-        # recria as entidades no estado inicial: os blocos quebrados e os inimigos mortos voltam
+        # recria as entidades no estado inicial: os blocos quebrados, inimigos e boss voltam
         self.criarBlocos()
         self.criarInimigos()
+        self.criarBoss()
         self.flores = []
         self.bolasDeFogo = []
+        self.livrosBoss = []
         self.particulas.limpar()
 
     def baterCabeca(self, x0, y0, x1, y1):
@@ -353,9 +382,49 @@ class FaseObject:
         for inimigo in self.inimigos:
             inimigo.atualizar(self, lula, self.inimigos)
         self.verificarInimigos(lula)
+        if self.boss is not None:
+            self.boss.atualizar(self, lula, self.livrosBoss)
+            self.verificarBoss(lula)
+        self.atualizarLivrosBoss(lula, areaVisivel)
         self.atualizarFlores(lula)
         self.atualizarBolasDeFogo(areaVisivel)
         self.inimigos = [i for i in self.inimigos if not i.removivel()]
+
+    def atualizarLivrosBoss(self, lula, areaVisivel):
+        if not self.livrosBoss:
+            return
+        caixa = lula.hitbox(lula.x, lula.y)
+        for livro in self.livrosBoss:
+            livro.atualizar(self, areaVisivel)
+            if not livro.vivo:
+                continue
+            if retangulosEncostam(caixa, livro.retangulo()):
+                if lula.temLulatron():
+                    self.particulas.faiscas(livro.x + livro.largura / 2, livro.y + livro.altura / 2, quantidade=6)
+                    livro.vivo = False
+                else:
+                    lula.levarDano(1)
+                    self.particulas.faiscas(livro.x + livro.largura / 2, livro.y + livro.altura / 2, quantidade=6)
+                    livro.vivo = False
+        self.livrosBoss = [l for l in self.livrosBoss if l.vivo]
+
+    def verificarBoss(self, lula):
+        if self.boss is None or not self.boss.ativo or not self.boss.vivo:
+            return
+        x0, y0, x1, y1 = lula.hitbox(lula.x, lula.y)
+        caixa = (x0 - 1, y0 - 1, x1 + 1, y1)
+        if not retangulosEncostam(caixa, self.boss.retangulo()):
+            return
+        if lula.temLulatron():
+            self.boss.levarDano(2, self.particulas)
+            return
+        # pisou na cabeça do boss (vindo das plataformas altas!): tira 2 de vida e quica bem alto!
+        if lula.vy <= 0 and lula.yAnterior >= self.boss.topo() - 10:
+            self.boss.levarDano(2, self.particulas)
+            lula.vy = 11.5
+            lula.noChao = False
+        else:
+            lula.levarDano(1)
 
     def atualizarFlores(self, lula):
         # Lula encostou no power-up -> pega (flor: vida 2 e bolas de fogo; Lulatron: invencível)
@@ -385,6 +454,12 @@ class FaseObject:
                     self.particulas.explodir(inimigo.x, inimigo.y, inimigo.largura, inimigo.altura, paleta='fogo')
                     bola.viva = False
                     break
+            # encostou no boss -> tira 1 de vida e a bola some
+            if bola.viva and self.boss is not None and self.boss.ativo and self.boss.vivo:
+                if retangulosEncostam(bola.retangulo(), self.boss.retangulo()):
+                    self.boss.levarDano(1, self.particulas)
+                    self.particulas.faiscas(bola.x + bola.largura / 2, bola.y + bola.altura / 2, quantidade=6)
+                    bola.viva = False
         self.bolasDeFogo = [b for b in self.bolasDeFogo if b.viva]
 
     def verificarInimigos(self, lula):
@@ -434,10 +509,14 @@ class FaseObject:
         self.drawBlocos(sprites, projecao)
         self.particulas.draw(sprites, projecao)
 
-        # inimigos (os que ainda não surgiram não são desenhados)
+        # inimigos, boss e projéteis
         sprites.comecar(projecao)
         for inimigo in self.inimigos:
             inimigo.draw(sprites, alfa, alinhar)
+        if self.boss is not None:
+            self.boss.draw(sprites, alfa, alinhar)
+        for livro in self.livrosBoss:
+            livro.draw(sprites, alfa, alinhar)
         for bola in self.bolasDeFogo:
             bola.draw(sprites, alfa, alinhar)
         sprites.terminar()
@@ -462,6 +541,10 @@ class FaseObject:
         glBindTexture(GL_TEXTURE_2D, 0)
         glUseProgram(0)
 
+    def drawHud(self, sprites, larguraTela, alturaTela):
+        if self.boss is not None:
+            self.boss.drawHud(sprites, larguraTela, alturaTela)
+
     def delete(self):
         glDeleteVertexArrays(1, [self.vao])
         glDeleteBuffers(2, [self.vbo, self.ebo])
@@ -472,4 +555,6 @@ class FaseObject:
         FlorObject.deletarTextura()
         LulatronObject.deletarTextura()
         BolaDeFogoObject.deletarTexturas()
+        BossObject.deletarTexturas()
+        LivroConstituicaoObject.deletarTexturas()
         self.shader.delete()
