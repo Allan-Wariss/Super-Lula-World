@@ -6,8 +6,9 @@ from texture import Texture, pixelArt
 
 PASTA_BASE = os.path.dirname(os.path.abspath(__file__))
 PASTA_MINION = os.path.join(PASTA_BASE, 'textures', 'minion')
+PASTA_NIKOLAS = os.path.join(PASTA_BASE, 'textures', 'inimigo_nikolas')
 
-# os PNGs têm 192x320, mas só a parte de baixo (192x224) tem desenho: recorta o espaço vazio de cima
+# os PNGs do minion têm 192x320, mas só a parte de baixo (192x224) tem desenho: recorta o espaço vazio de cima
 RECORTE_SPRITE = (0, 96, 192, 320)
 
 # tamanho do desenho no mundo: ~2/3 da altura do Lula (50 px).
@@ -20,6 +21,12 @@ LARGURA_SPRITE = round(ALTURA_SPRITE * 192 / 224)   # 27, mantém a proporção 
 LARGURA_HITBOX = 22
 ALTURA_HITBOX = 29
 
+# Nikolas Ferreira: mesmo movimento dos minions, um pouquinho mais alto (~38 px) e vira para o lado que anda
+ALTURA_SPRITE_NIKOLAS = 38
+LARGURA_SPRITE_NIKOLAS = round(ALTURA_SPRITE_NIKOLAS * 399 / 605)   # 25 px
+LARGURA_HITBOX_NIKOLAS = 20
+ALTURA_HITBOX_NIKOLAS = 35
+
 # o inimigo só passa a existir no mundo quando o ponto de spawn chega a esta distância
 # da borda da tela: ainda fora do enquadramento, para não parecer que surgiu do nada
 DISTANCIA_SPAWN = 64
@@ -27,14 +34,24 @@ DISTANCIA_SPAWN = 64
 TICKS_POR_FRAME = 10                # troca o passo a cada 10 updates (6 passos por segundo)
 
 class InimigoObject:
-    # minion que anda de um lado para o outro.
+    # inimigo que anda de um lado para o outro (minion ou nikolas).
     # (x, y) é o canto inferior esquerdo da caixa de colisão, em pixels do mundo
-    texturas = []                   # frames da caminhada, compartilhados por todos os inimigos
+    texturas = []                   # frames da caminhada do minion
+    texturasNikolas = {}            # frames da caminhada do Nikolas ('esquerda' / 'direita')
 
-    def __init__(self, x, y, largura, altura, velocidade=1.0):
-        # (x, y, largura, altura) é a marca rosa do mapa: o minion nasce centralizado nela, pelos pés
-        self.largura = LARGURA_HITBOX
-        self.altura = ALTURA_HITBOX
+    def __init__(self, x, y, largura, altura, velocidade=1.0, tipo='minion'):
+        # (x, y, largura, altura) é a marca do mapa: o inimigo nasce centralizado nela, pelos pés
+        self.tipo = tipo
+        if tipo == 'nikolas':
+            self.largura = LARGURA_HITBOX_NIKOLAS
+            self.altura = ALTURA_HITBOX_NIKOLAS
+            self.larguraSprite = LARGURA_SPRITE_NIKOLAS
+            self.alturaSprite = ALTURA_SPRITE_NIKOLAS
+        else:
+            self.largura = LARGURA_HITBOX
+            self.altura = ALTURA_HITBOX
+            self.larguraSprite = LARGURA_SPRITE
+            self.alturaSprite = ALTURA_SPRITE
         self.x = float(x + (largura - self.largura) / 2)
         self.y = float(y)
         self.velocidade = velocidade
@@ -62,11 +79,24 @@ class InimigoObject:
             img = pixelArt(img.crop(RECORTE_SPRITE), (LARGURA_SPRITE, ALTURA_SPRITE))
             cls.texturas.append(Texture(img).texId)
 
+        cls.texturasNikolas = {'esquerda': [], 'direita': []}
+        if os.path.isdir(PASTA_NIKOLAS):
+            resNik = (LARGURA_SPRITE_NIKOLAS * 2, ALTURA_SPRITE_NIKOLAS * 2)
+            for lado, sufixo in (('esquerda', '_left.png'), ('direita', '_right.png')):
+                arqs = sorted(f for f in os.listdir(PASTA_NIKOLAS) if f.endswith(sufixo))
+                for arq in arqs:
+                    img = Image.open(os.path.join(PASTA_NIKOLAS, arq)).convert('RGBA')
+                    cls.texturasNikolas[lado].append(Texture(pixelArt(img, resNik)).texId)
+
     @classmethod
     def deletarTextura(cls):
         if cls.texturas:
             glDeleteTextures(cls.texturas)
             cls.texturas = []
+        idsNik = [tid for lista in cls.texturasNikolas.values() for tid in lista]
+        if idsNik:
+            glDeleteTextures(idsNik)
+        cls.texturasNikolas = {}
 
     def retangulo(self, x=None, y=None):
         x = self.x if x is None else x
@@ -162,20 +192,31 @@ class InimigoObject:
     def removivel(self):
         return not self.vivo and self.tempoEsmagado <= 0
 
+    def framesAtuais(self):
+        if self.tipo == 'nikolas':
+            lado = 'esquerda' if self.direcao < 0 else 'direita'
+            lista = self.texturasNikolas.get(lado)
+            if lista:
+                return lista
+        return self.texturas
+
     def draw(self, sprites, alfa, alinhar):
         if not self.ativo:
+            return
+        frames = self.framesAtuais()
+        if not frames:
             return
         # suavizado entre updates e alinhado na grade de pixels da tela (igual ao Lula)
         x = alinhar(self.xAnterior + (self.x - self.xAnterior) * alfa)
         y = alinhar(self.yAnterior + (self.y - self.yAnterior) * alfa)
         # desenho centralizado na caixa de colisão, com os pés na base dela
-        x = alinhar(x + (self.largura - LARGURA_SPRITE) / 2)
-        textura = self.texturas[self.frameAtual]
+        x = alinhar(x + (self.largura - self.larguraSprite) / 2)
+        textura = frames[self.frameAtual % len(frames)]
         if self.vivo:
-            sprites.desenhar(textura, x, y, LARGURA_SPRITE, ALTURA_SPRITE)
+            sprites.desenhar(textura, x, y, self.larguraSprite, self.alturaSprite)
         elif self.tempoEsmagado > 0:
             # achatado: um terço da altura
-            sprites.desenhar(textura, x, y, LARGURA_SPRITE, ALTURA_SPRITE // 3)
+            sprites.desenhar(textura, x, y, self.larguraSprite, self.alturaSprite // 3)
 
 def retangulosEncostam(a, b):
     return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]

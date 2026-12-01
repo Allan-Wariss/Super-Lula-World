@@ -15,6 +15,8 @@ from salvamento import carregarFase, salvarFase
 FASES = [
     {'pasta': 'fase', 'imagem': 'fase-teste.png', 'colisao': 'fase-colisao-teste.png'},
     {'pasta': 'fase2', 'imagem': 'fase2.png', 'colisao': 'fase2-colisao.png'},
+    {'pasta': 'fase3', 'imagem': 'fase3.png', 'colisao': 'fase3-colisao.png'},
+    {'pasta': 'fase4', 'imagem': 'fase4.png', 'colisao': 'fase4-colisao.png'},
 ]
 
 # continua da fase salva (morrer sempre volta para o começo da fase atual)
@@ -28,6 +30,7 @@ camera = Camera(alturaVisivel=fase.altura / ZOOM)
 
 sprites = SpriteRenderer()                   # desenha blocos e texto
 mensagemFase = TextoObject('Passou de fase!')
+mensagemVitoria = TextoObject('Boss derrotado! Voce venceu!')
 
 velocidade = 2.5    # pixels do mundo por update
 
@@ -40,6 +43,7 @@ ARQUIVO_MUSICA_LULATRON = os.path.join(os.path.dirname(os.path.abspath(__file__)
 musicaLulatron = None
 tocandoLulatron = False
 tecla_c_anterior = False
+teclas_fase_anteriores = {}
 
 def init():
     glClearColor(0.0, 0.0, 0.0, 1.0)
@@ -50,6 +54,7 @@ def init():
 
     sprites.init()
     mensagemFase.init()
+    mensagemVitoria.init()
     fase.init()                         # shader, VAO/VBO e textura da fase
     lula.init()                         # cria shader, VAO, VBO e carrega os sprites
 
@@ -118,14 +123,14 @@ def reiniciarFase():
     fase.reiniciar()
     lula.reiniciar()
     mensagemFase.visivel = False
+    mensagemVitoria.visivel = False
     fase.ativarInimigos(areaVisivel())  # os que já estão na tela do começo fazem parte da cena inicial
     tocarMusica()                       # a música recomeça junto com a fase
 
-def irParaProximaFase(window):
-    # troca a fase inteira (arte, colisão, blocos, inimigos) pela próxima e salva o progresso.
-    # depois da última fase o jogo volta para a primeira
+def carregarFaseIndice(window, indice, manterVida=True):
+    # troca a fase inteira (arte, colisão, blocos, inimigos, boss) pela fase escolhida e salva o progresso
     global fase, faseAtual
-    faseAtual = (faseAtual + 1) % len(FASES)
+    faseAtual = indice % len(FASES)
     salvarFase(faseAtual)
 
     fase.delete()                       # libera as texturas/buffers da fase que acabou
@@ -138,9 +143,15 @@ def irParaProximaFase(window):
     if larg > 0 and alt > 0:
         camera.ajustarTela(larg, alt)
 
-    lula.reiniciar(manterVida=True)     # passou de fase: continua com o poder que tinha
+    lula.reiniciar(manterVida=manterVida)
     mensagemFase.visivel = False
+    mensagemVitoria.visivel = False
     fase.ativarInimigos(areaVisivel())
+    tocarMusica()
+
+def irParaProximaFase(window):
+    # depois da última fase o jogo volta para a primeira
+    carregarFaseIndice(window, faseAtual + 1, manterVida=True)
 
 def update(window):
     # devolve True quando carregou uma fase nova (o loop principal descarta o tempo gasto carregando)
@@ -151,6 +162,17 @@ def update(window):
     if tecla_c and not tecla_c_anterior:
         fase.mostrarColisao = not fase.mostrarColisao
     tecla_c_anterior = tecla_c
+
+    # teclas 1..4 permitem pular direto para qualquer fase (útil para testar/demonstrar)
+    for idx, tecla in enumerate((glfw.KEY_1, glfw.KEY_2, glfw.KEY_3, glfw.KEY_4)):
+        if idx >= len(FASES):
+            break
+        pressionada = glfw.get_key(window, tecla) == glfw.PRESS
+        if pressionada and not teclas_fase_anteriores.get(tecla, False) and idx != faseAtual:
+            teclas_fase_anteriores[tecla] = True
+            carregarFaseIndice(window, idx, manterVida=True)
+            return True
+        teclas_fase_anteriores[tecla] = pressionada
 
     # vida chegou a 0 -> o mundo congela enquanto roda a animação de morte do Lula,
     # e só depois de 2 s a fase inteira reinicia do começo
@@ -175,7 +197,10 @@ def update(window):
 
     # encostou na parte amarela -> passou de fase: perde o controle e sai andando pela direita
     if fase.colideChegada(*lula.hitbox(lula.x, lula.y)):
-        mensagemFase.visivel = True
+        if fase.boss is not None:
+            mensagemVitoria.visivel = True
+        else:
+            mensagemFase.visivel = True
         lula.comecarSaida()
     return False
 
@@ -200,9 +225,11 @@ def render(window, alfa):
     projecao = camera.matrizProjecao()
     # mundo congelado durante a morte: desenha no estado atual (sem interpolar, senão treme)
     alfaMundo = 1.0 if lula.morto() else alfa
-    fase.draw(projecao, sprites, alfaMundo, camera.alinhar)  # arte + blocos + inimigos (+ colisão no debug)
+    fase.draw(projecao, sprites, alfaMundo, camera.alinhar)  # arte + blocos + inimigos + boss (+ colisão no debug)
     lula.draw(projecao, alfa, camera.alinhar)
-    mensagemFase.draw(sprites, larg, alt)   # por cima de tudo, em coordenadas da tela
+    fase.drawHud(sprites, larg, alt)         # barra de vida do boss no topo da tela
+    mensagemFase.draw(sprites, larg, alt)    # por cima de tudo, em coordenadas da tela
+    mensagemVitoria.draw(sprites, larg, alt)
 
 def main():
     glfw.init()
@@ -258,6 +285,7 @@ def main():
     lula.delete()
     fase.delete()
     mensagemFase.delete()
+    mensagemVitoria.delete()
     sprites.delete()
     pararMusica()
     glfw.terminate()
