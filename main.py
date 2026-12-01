@@ -35,11 +35,18 @@ mensagemVitoria = TextoObject('Boss derrotado! Voce venceu!')
 velocidade = 2.5    # pixels do mundo por update
 
 # música de fundo (just_playback: biblioteca só de tocar áudio)
-ARQUIVO_MUSICA = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'songs', 'BackGroundSong.mp3')
+PASTA_MUSICAS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'songs')
 VOLUME_MUSICA = 0.05    # bem baixo, só de fundo (0 a 1)
-musica = None
-# música do Lulatron: enquanto o power-up dura, a música normal pausa e esta toca
-ARQUIVO_MUSICA_LULATRON = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'songs', 'lulatron.mp3')
+# faixas de fundo: a padrão, a do castelo (última fase) e a da luta contra o boss Flávio Bolsonaro
+ARQUIVOS_MUSICA = {
+    'padrao': os.path.join(PASTA_MUSICAS, 'BackGroundSong.mp3'),
+    'castelo': os.path.join(PASTA_MUSICAS, 'castleSong.mp3'),
+    'boss': os.path.join(PASTA_MUSICAS, 'FlavioBoss_song.mp3'),
+}
+musicas = {}            # nome da faixa -> Playback (só as que carregaram)
+faixaAtual = None       # nome da faixa de fundo que está valendo agora
+# música do Lulatron: enquanto o power-up dura, a música de fundo pausa e esta toca
+ARQUIVO_MUSICA_LULATRON = os.path.join(PASTA_MUSICAS, 'lulatron.mp3')
 musicaLulatron = None
 tocandoLulatron = False
 tecla_c_anterior = False
@@ -58,34 +65,61 @@ def init():
     fase.init()                         # shader, VAO/VBO e textura da fase
     lula.init()                         # cria shader, VAO, VBO e carrega os sprites
 
-def iniciarAudio():
-    global musica, musicaLulatron
+def carregarMusica(arquivo):
+    # sem placa de som / arquivo faltando: devolve None e o jogo roda sem essa faixa
     try:
-        musica = Playback()
-        musica.load_file(ARQUIVO_MUSICA)
-        musica.set_volume(VOLUME_MUSICA)
-        musica.loop_at_end(True)        # ao chegar no fim, volta para o começo
-    except Exception as erro:           # sem placa de som / arquivo faltando: o jogo roda mudo
-        print('Sem áudio:', erro)
-        musica = None
-    try:
-        musicaLulatron = Playback()
-        musicaLulatron.load_file(ARQUIVO_MUSICA_LULATRON)
-        musicaLulatron.set_volume(VOLUME_MUSICA)
-        musicaLulatron.loop_at_end(True)
+        m = Playback()
+        m.load_file(arquivo)
+        m.set_volume(VOLUME_MUSICA)
+        m.loop_at_end(True)             # ao chegar no fim, volta para o começo
+        return m
     except Exception as erro:
-        print('Sem música do Lulatron:', erro)
-        musicaLulatron = None
+        print('Sem áudio (%s):' % os.path.basename(arquivo), erro)
+        return None
+
+def iniciarAudio():
+    global musicaLulatron
+    for nome, arquivo in ARQUIVOS_MUSICA.items():
+        m = carregarMusica(arquivo)
+        if m:
+            musicas[nome] = m
+    musicaLulatron = carregarMusica(ARQUIVO_MUSICA_LULATRON)
     tocarMusica()
 
+def faixaDesejada():
+    # fases normais: música padrão. Última fase (castelo): castleSong até o boss acordar,
+    # FlavioBoss durante a luta e, com o boss derrotado, volta a padrão
+    if faseAtual != len(FASES) - 1:
+        return 'padrao'
+    boss = fase.boss
+    if boss is not None and not boss.vivo:
+        return 'padrao'
+    if boss is not None and boss.ativo:
+        return 'boss'
+    return 'castelo'
+
+def atualizarMusicaFundo():
+    # troca de faixa quando a situação muda (entrou na luta, boss morreu...). A nova começa do início;
+    # se o Lulatron estiver tocando, ela só começa quando ele acabar
+    global faixaAtual
+    desejada = faixaDesejada()
+    if desejada == faixaAtual:
+        return
+    if faixaAtual in musicas:
+        musicas[faixaAtual].stop()
+    faixaAtual = desejada
+    if not tocandoLulatron and faixaAtual in musicas:
+        musicas[faixaAtual].play()
+
 def atualizarMusicaLulatron():
-    # começou o Lulatron: pausa a música normal (guarda onde parou) e toca a dele do começo.
-    # acabou: para a dele e a normal continua de onde estava
+    # começou o Lulatron: pausa a música de fundo (guarda onde parou) e toca a dele do começo.
+    # acabou: para a dele e a de fundo continua de onde estava (ou começa, se trocou de faixa no meio)
     global tocandoLulatron
+    fundo = musicas.get(faixaAtual)
     if lula.temLulatron() and not tocandoLulatron:
         tocandoLulatron = True
-        if musica:
-            musica.pause()
+        if fundo:
+            fundo.pause()
         if musicaLulatron:
             musicaLulatron.stop()
             musicaLulatron.play()
@@ -93,21 +127,26 @@ def atualizarMusicaLulatron():
         tocandoLulatron = False
         if musicaLulatron:
             musicaLulatron.stop()
-        if musica:
-            musica.resume()
+        if fundo:
+            if fundo.active:            # estava pausada: continua de onde parou
+                fundo.resume()
+            else:                       # faixa nova que ainda não tinha começado
+                fundo.play()
 
 def tocarMusica():
-    # do começo (stop volta a posição para 0)
-    if musica:
-        musica.stop()
-        musica.play()
+    # para tudo e toca do começo a faixa certa para o momento (stop volta a posição para 0)
+    global faixaAtual
+    pararMusica()
+    faixaAtual = faixaDesejada()
+    if faixaAtual in musicas:
+        musicas[faixaAtual].play()
 
 def pararMusica():
     # para tudo (inclusive a do Lulatron): usado na morte
     global tocandoLulatron
     tocandoLulatron = False
-    if musica:
-        musica.stop()
+    for m in musicas.values():
+        m.stop()
     if musicaLulatron:
         musicaLulatron.stop()
 
@@ -186,6 +225,7 @@ def update(window):
     # inimigos andando, contato com o Lula e partículas dos blocos quebrados
     # (continua rodando durante a saída; o Lula não leva dano nesse tempo)
     fase.atualizar(lula, areaVisivel())
+    atualizarMusicaFundo()             # castelo / boss / padrão conforme a situação
     atualizarMusicaLulatron()
 
     if lula.saindoDaFase:
